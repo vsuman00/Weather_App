@@ -1,53 +1,28 @@
 package com.vaibhavsuman.weatherkmp.ui
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.Button
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.FilterChip
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Surface
-import androidx.compose.material3.Text
-import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.collectAsState
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Search
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.draw.blur
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.viewmodel.compose.viewModel
-import com.vaibhavsuman.weatherkmp.domain.DailyForecast
-import com.vaibhavsuman.weatherkmp.domain.HourlyForecast
-import com.vaibhavsuman.weatherkmp.domain.WeatherLocation
-import com.vaibhavsuman.weatherkmp.domain.WeatherReport
-import com.vaibhavsuman.weatherkmp.domain.WeatherUiState
-import com.vaibhavsuman.weatherkmp.domain.WeatherUnit
+import com.vaibhavsuman.weatherkmp.domain.*
 import kotlin.math.roundToInt
 
 @Composable
@@ -60,25 +35,22 @@ fun WeatherApp(viewModel: WeatherViewModel = viewModel()) {
         viewModel.start()
     }
 
-    Surface(modifier = Modifier.fillMaxSize()) {
+    val currentWeatherCode = when (val state = weatherState) {
+        is WeatherUiState.Content -> state.report.current.weatherCode
+        is WeatherUiState.Loading -> state.cachedReport?.current?.weatherCode ?: 0
+        is WeatherUiState.Error -> state.cachedReport?.current?.weatherCode ?: 0
+        else -> 0
+    }
+
+    Box(modifier = Modifier.fillMaxSize().background(Color.Black)) {
+        WeatherBackground(weatherCode = currentWeatherCode)
+
         Column(
             modifier = Modifier
                 .fillMaxSize()
-                .background(
-                    Brush.verticalGradient(
-                        listOf(Color(0xFFEAF8FF), Color(0xFFF8FBF7), Color.White),
-                    ),
-                )
-                .padding(horizontal = 20.dp, vertical = 24.dp),
-            verticalArrangement = Arrangement.spacedBy(16.dp),
+                .statusBarsPadding()
+                .padding(horizontal = 20.dp),
         ) {
-            Text(
-                text = "WeatherKMP",
-                style = MaterialTheme.typography.headlineMedium,
-                fontWeight = FontWeight.Bold,
-                color = Color(0xFF143642),
-            )
-
             SearchPanel(
                 searchState = searchState,
                 selectedUnit = selectedUnit,
@@ -87,17 +59,34 @@ fun WeatherApp(viewModel: WeatherViewModel = viewModel()) {
                 onUnitChange = viewModel::selectUnit,
             )
 
+            Spacer(Modifier.height(24.dp))
+
             when (val state = weatherState) {
-                WeatherUiState.SearchPrompt -> EmptyState("Search for a city to load your first forecast.")
-                is WeatherUiState.Loading -> LoadingState(state.cachedReport)
-                is WeatherUiState.Content -> WeatherContent(state.report, onRefresh = viewModel::refresh)
-                is WeatherUiState.Error -> ErrorState(
-                    message = state.message,
-                    cachedReport = state.cachedReport,
-                    onRetry = viewModel::refresh,
-                )
+                WeatherUiState.SearchPrompt -> EmptyState("Search for a city to begin")
+                is WeatherUiState.Loading -> WeatherContent(state.cachedReport, isLoading = true, onRefresh = {})
+                is WeatherUiState.Content -> WeatherContent(state.report, isLoading = false, onRefresh = viewModel::refresh)
+                is WeatherUiState.Error -> ErrorState(state.message, state.cachedReport, viewModel::refresh)
             }
         }
+    }
+}
+
+@Composable
+private fun GlassCard(
+    modifier: Modifier = Modifier,
+    content: @Composable ColumnScope.() -> Unit
+) {
+    Surface(
+        modifier = modifier
+            .fillMaxWidth()
+            .border(1.dp, GlassColors.Border, RoundedCornerShape(16.dp)),
+        color = GlassColors.Surface,
+        shape = RoundedCornerShape(16.dp),
+    ) {
+        Column(
+            modifier = Modifier.padding(16.dp),
+            content = content
+        )
     }
 }
 
@@ -110,73 +99,67 @@ private fun SearchPanel(
     onUnitChange: (WeatherUnit) -> Unit,
 ) {
     var query by remember { mutableStateOf("") }
+    var isExpanded by remember { mutableStateOf(false) }
 
-    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         OutlinedTextField(
             value = query,
             onValueChange = {
                 query = it
                 onSearch(it)
+                isExpanded = it.isNotEmpty()
             },
             modifier = Modifier.fillMaxWidth(),
-            singleLine = true,
-            label = { Text("Search city") },
+            placeholder = { Text("Search City", color = GlassColors.TextSecondary) },
+            leadingIcon = { Icon(Icons.Default.Search, contentDescription = null, tint = Color.White) },
+            colors = OutlinedTextFieldDefaults.colors(
+                focusedTextColor = Color.White,
+                unfocusedTextColor = Color.White,
+                focusedContainerColor = GlassColors.Surface,
+                unfocusedContainerColor = GlassColors.Surface,
+                focusedBorderColor = GlassColors.Border,
+                unfocusedBorderColor = GlassColors.Border,
+            ),
+            shape = RoundedCornerShape(12.dp),
+            singleLine = true
         )
 
-        UnitToggle(selectedUnit = selectedUnit, onUnitChange = onUnitChange)
-
-        when (searchState) {
-            SearchState.Idle -> Unit
-            SearchState.Loading -> Row(verticalAlignment = Alignment.CenterVertically) {
-                CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
-                Spacer(Modifier.width(8.dp))
-                Text("Searching...")
+        if (isExpanded) {
+            when (searchState) {
+                is SearchState.Results -> {
+                    GlassCard {
+                        searchState.locations.take(5).forEach { location ->
+                            Text(
+                                text = location.displayName,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable { 
+                                        onSelect(location)
+                                        isExpanded = false
+                                        query = ""
+                                    }
+                                    .padding(vertical = 12.dp),
+                                color = Color.White
+                            )
+                        }
+                    }
+                }
+                SearchState.Loading -> LinearProgressIndicator(modifier = Modifier.fillMaxWidth(), color = Color.White)
+                else -> Unit
             }
-            SearchState.Empty -> Text("No matching cities found.", color = Color(0xFF6B7280))
-            is SearchState.Error -> Text(searchState.message, color = MaterialTheme.colorScheme.error)
-            is SearchState.Results -> LocationResults(searchState.locations, onSelect)
         }
-    }
-}
 
-@Composable
-private fun UnitToggle(selectedUnit: WeatherUnit, onUnitChange: (WeatherUnit) -> Unit) {
-    Row(
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Text(
-            text = "Units",
-            style = MaterialTheme.typography.bodyMedium,
-            color = Color(0xFF475467),
-        )
-        WeatherUnit.entries.forEach { unit ->
-            FilterChip(
-                selected = unit == selectedUnit,
-                onClick = { onUnitChange(unit) },
-                label = { Text(unit.symbol) },
-            )
-        }
-    }
-}
-
-@Composable
-private fun LocationResults(locations: List<WeatherLocation>, onSelect: (WeatherLocation) -> Unit) {
-    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        locations.forEach { location ->
-            Card(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clickable { onSelect(location) },
-                shape = RoundedCornerShape(8.dp),
-                colors = CardDefaults.cardColors(containerColor = Color.White),
-            ) {
-                Column(Modifier.padding(12.dp)) {
-                    Text(location.displayName, fontWeight = FontWeight.SemiBold)
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.End,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            WeatherUnit.entries.forEach { unit ->
+                TextButton(onClick = { onUnitChange(unit) }) {
                     Text(
-                        "${location.latitude}, ${location.longitude}",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = Color(0xFF667085),
+                        text = unit.symbol,
+                        color = if (unit == selectedUnit) Color.White else GlassColors.TextSecondary,
+                        fontWeight = if (unit == selectedUnit) FontWeight.Bold else FontWeight.Normal
                     )
                 }
             }
@@ -185,146 +168,141 @@ private fun LocationResults(locations: List<WeatherLocation>, onSelect: (Weather
 }
 
 @Composable
-private fun LoadingState(cachedReport: WeatherReport?) {
-    if (cachedReport != null) {
-        WeatherContent(report = cachedReport, onRefresh = {})
+private fun WeatherContent(report: WeatherReport?, isLoading: Boolean, onRefresh: () -> Unit) {
+    if (report == null) {
+        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+            CircularProgressIndicator(color = Color.White)
+        }
         return
     }
 
-    Box(Modifier.fillMaxWidth().padding(32.dp), contentAlignment = Alignment.Center) {
-        CircularProgressIndicator()
-    }
-}
-
-@Composable
-private fun ErrorState(message: String, cachedReport: WeatherReport?, onRetry: () -> Unit) {
-    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        Card(
-            modifier = Modifier.fillMaxWidth(),
-            colors = CardDefaults.cardColors(containerColor = Color(0xFFFFF3F0)),
-            shape = RoundedCornerShape(8.dp),
-        ) {
-            Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text("Could not update weather", fontWeight = FontWeight.SemiBold)
-                Text(message, color = Color(0xFF8A1F11))
-                Button(onClick = onRetry) { Text("Retry") }
+    LazyColumn(
+        modifier = Modifier.fillMaxSize(),
+        verticalArrangement = Arrangement.spacedBy(20.dp),
+        contentPadding = PaddingValues(bottom = 40.dp)
+    ) {
+        item {
+            Column(
+                modifier = Modifier.fillMaxWidth().padding(vertical = 32.dp),
+                horizontalAlignment = Alignment.CenterHorizontally
+            ) {
+                Text(
+                    text = report.location.name,
+                    style = MaterialTheme.typography.headlineLarge,
+                    color = Color.White,
+                    fontWeight = FontWeight.Medium
+                )
+                Text(
+                    text = "${report.current.temperature.roundToInt()}°",
+                    fontSize = 96.sp,
+                    color = Color.White,
+                    fontWeight = FontWeight.Thin
+                )
+                Text(
+                    text = report.current.condition,
+                    style = MaterialTheme.typography.titleLarge,
+                    color = GlassColors.TextSecondary
+                )
+                Text(
+                    text = "H:${report.daily.firstOrNull()?.high?.roundToInt()}° L:${report.daily.firstOrNull()?.low?.roundToInt()}°",
+                    style = MaterialTheme.typography.bodyLarge,
+                    color = Color.White
+                )
             }
         }
 
-        if (cachedReport != null) {
-            WeatherContent(cachedReport, onRefresh = onRetry)
+        item {
+            GlassCard {
+                Text(
+                    text = "HOURLY FORECAST",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = GlassColors.TextSecondary,
+                    modifier = Modifier.padding(bottom = 12.dp)
+                )
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(20.dp)) {
+                    items(report.hourly) { hour ->
+                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                            Text(hour.time.takeLast(5), color = Color.White, fontSize = 14.sp)
+                            Spacer(Modifier.height(8.dp))
+                            Text("${hour.temperature.roundToInt()}°", color = Color.White, fontWeight = FontWeight.Bold)
+                        }
+                    }
+                }
+            }
+        }
+
+        item {
+            GlassCard {
+                Text(
+                    text = "7-DAY FORECAST",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = GlassColors.TextSecondary,
+                    modifier = Modifier.padding(bottom = 12.dp)
+                )
+                report.daily.forEachIndexed { index, day ->
+                    Row(
+                        modifier = Modifier.fillMaxWidth().padding(vertical = 12.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = if (index == 0) "Today" else day.date.takeLast(5),
+                            modifier = Modifier.weight(1f),
+                            color = Color.White
+                        )
+                        Text(
+                            text = day.condition,
+                            modifier = Modifier.weight(2f),
+                            color = GlassColors.TextSecondary,
+                            textAlign = TextAlign.Center
+                        )
+                        Text(
+                            text = "L:${day.low.roundToInt()}° H:${day.high.roundToInt()}°",
+                            modifier = Modifier.weight(1.5f),
+                            color = Color.White,
+                            textAlign = TextAlign.End
+                        )
+                    }
+                    if (index < report.daily.size - 1) {
+                        HorizontalDivider(color = GlassColors.Border, thickness = 0.5.dp)
+                    }
+                }
+            }
+        }
+        
+        item {
+            IconButton(
+                onClick = onRefresh,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Icon(Icons.Default.Refresh, contentDescription = null, tint = Color.White)
+                    Spacer(Modifier.width(8.dp))
+                    Text("Refresh", color = Color.White)
+                }
+            }
         }
     }
 }
 
 @Composable
 private fun EmptyState(message: String) {
-    Card(
-        modifier = Modifier.fillMaxWidth(),
-        colors = CardDefaults.cardColors(containerColor = Color.White),
-        shape = RoundedCornerShape(8.dp),
-    ) {
-        Text(
-            text = message,
-            modifier = Modifier.padding(18.dp),
-            color = Color(0xFF475467),
-        )
+    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+        Text(message, color = GlassColors.TextSecondary, textAlign = TextAlign.Center)
     }
 }
 
 @Composable
-private fun WeatherContent(report: WeatherReport, onRefresh: () -> Unit) {
-    LazyColumn(
-        verticalArrangement = Arrangement.spacedBy(14.dp),
-        contentPadding = PaddingValues(bottom = 24.dp),
-    ) {
-        item { CurrentWeatherCard(report, onRefresh) }
-        item { HourlySection(report.hourly, report.unit.symbol) }
-        item { DailySection(report.daily, report.unit.symbol) }
-    }
-}
-
-@Composable
-private fun CurrentWeatherCard(report: WeatherReport, onRefresh: () -> Unit) {
-    Card(
-        modifier = Modifier.fillMaxWidth(),
-        colors = CardDefaults.cardColors(containerColor = Color(0xFF143642)),
-        shape = RoundedCornerShape(8.dp),
-    ) {
-        Column(
-            Modifier.padding(18.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(report.location.displayName, color = Color.White, fontSize = 20.sp)
-                    Text(report.current.condition, color = Color(0xFFD7F2FF))
-                }
-                Button(onClick = onRefresh) { Text("Refresh") }
-            }
-
-            Text(
-                text = "${report.current.temperature.roundToInt()}${report.unit.symbol}",
-                color = Color.White,
-                fontSize = 56.sp,
-                fontWeight = FontWeight.Bold,
-            )
-
-            Text(
-                text = "Wind ${report.current.windSpeed.roundToInt()} km/h",
-                color = Color(0xFFD7F2FF),
-            )
-        }
-    }
-}
-
-@Composable
-private fun HourlySection(hourly: List<HourlyForecast>, symbol: String) {
-    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Text("Next 24 hours", fontWeight = FontWeight.Bold, color = Color(0xFF143642))
-        LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            items(hourly) { item ->
-                Card(
-                    shape = RoundedCornerShape(8.dp),
-                    colors = CardDefaults.cardColors(containerColor = Color.White),
-                ) {
-                    Column(
-                        modifier = Modifier.padding(12.dp).width(86.dp),
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(6.dp),
-                    ) {
-                        Text(item.time.takeLast(5), color = Color(0xFF667085))
-                        Text("${item.temperature.roundToInt()}$symbol", fontWeight = FontWeight.Bold)
-                        Text(item.condition, style = MaterialTheme.typography.bodySmall)
-                    }
-                }
+private fun ErrorState(message: String, cachedReport: WeatherReport?, onRetry: () -> Unit) {
+    Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(16.dp)) {
+        GlassCard {
+            Text("Error: $message", color = MaterialTheme.colorScheme.error)
+            Button(onClick = onRetry, modifier = Modifier.padding(top = 8.dp)) {
+                Text("Retry")
             }
         }
-    }
-}
-
-@Composable
-private fun DailySection(daily: List<DailyForecast>, symbol: String) {
-    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Text("7-day forecast", fontWeight = FontWeight.Bold, color = Color(0xFF143642))
-        daily.forEach { item ->
-            Card(
-                modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(8.dp),
-                colors = CardDefaults.cardColors(containerColor = Color.White),
-            ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth().padding(14.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(item.date, fontWeight = FontWeight.SemiBold)
-                        Text(item.condition, color = Color(0xFF667085))
-                    }
-                    Text("${item.low.roundToInt()}$symbol / ${item.high.roundToInt()}$symbol")
-                }
-            }
+        if (cachedReport != null) {
+            WeatherContent(cachedReport, isLoading = false, onRefresh = onRetry)
         }
     }
 }
